@@ -8,7 +8,6 @@ import "./styles.css";
 // The frontend is a spectator only; FastAPI remains the source of world state and rules.
 const $ = (selector) => document.querySelector(selector);
 const host = $("#world-scene");
-const apiBase = import.meta.env.VITE_API_BASE_URL || "";
 const ui = { clock: $("#clock-label"), model: $("#model-select"), run: $("#run-button"), inspector: $("#agent-inspector"), toast: $("#toast") };
 let worldWidth = 36;
 let worldHeight = 18;
@@ -30,7 +29,7 @@ function escapeHtml(value) {
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(`${apiBase}${path}`, { cache: "no-store", signal: AbortSignal.timeout(30000), headers: { "Content-Type": "application/json" }, ...options });
+  const response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(30000), headers: { "Content-Type": "application/json" }, ...options });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
   return body;

@@ -111,7 +111,29 @@ npm run build --prefix frontend
 npm run preview --prefix frontend
 ```
 
-Vite writes static production assets to `frontend/dist/`. Host those assets separately from FastAPI and set `VITE_API_BASE_URL` to the FastAPI base URL when building (for example, `https://api.example.com`). Set `FRONTEND_ORIGINS` to the frontend origin or comma-separated list of origins in the backend deployment. The Vite development server and preview server proxy `/api` locally and do not need that change.
+Vite writes static assets to `frontend/dist/`. Preview uses the local Vite `/api` proxy, just like the development server. Production needs a same-origin `/api` route, which the Vercel project provides through its Node.js function.
+
+### Vercel frontend deployment
+
+1. In the Origin AI World Vercel project, use the **Vite** framework preset, set the **Root Directory** to `frontend`, and use `npm run build` with output directory `dist`. Assign `originai.mitulkhemani.com` to the project. Vercel uses `frontend/vercel.json` to send `/api/...` to the function and serve the SPA for frontend routes. [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite)
+2. Add the following variables under **Settings → Environment Variables** in Vercel. Set them for Production and for any Preview environment that should reach its own backend. Remove `VITE_API_BASE_URL` from existing Vercel settings and local frontend `.env` files, or leave it empty. The browser always uses relative `/api/...` URLs.
+
+   | Vercel variable | Value |
+   | --- | --- |
+   | `BACKEND_URL` | Required. The backend's HTTPS origin as exposed by Coolify or Cloudflare, with no API path. Use the externally reachable HTTPS URL, which Coolify can route to the container's port `9000`. |
+   | `CF_ACCESS_CLIENT_ID` | Optional Cloudflare Access service token client ID. Leave both Cloudflare values unset when Access is disabled. |
+   | `CF_ACCESS_CLIENT_SECRET` | Optional Cloudflare Access service token secret. Set it with the client ID and mark it Sensitive in Vercel. |
+
+3. When using Cloudflare Access, authorize the service token with a **Service Auth** policy for the backend application. The proxy sends the token only to `BACKEND_URL`. Preserve `FRONTEND_ORIGINS` on Coolify if direct browser clients still use the backend. The server-to-server request does not need CORS. [Cloudflare Access service tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
+4. Deploy or redeploy the Origin Vercel project after saving the variables. Verify the frontend and the same-origin health endpoint.
+
+   ```bash
+   curl -fsS https://originai.mitulkhemani.com/api/health
+   ```
+
+   In the browser's Network panel, confirm `/api/world` and `/api/models` use `originai.mitulkhemani.com`. Exercise Run and Pause on a test world to verify writes as well as reads.
+
+The proxy forwards requests to a single configured origin and accepts only API paths. It keeps API responses out of caches and returns a JSON `502` for unreachable upstreams or unsupported redirects and `504` after a 25-second upstream deadline. It buffers responses up to 4.5 MB. The Cloudflare token authenticates the proxy to the backend. Anyone who can reach the public frontend can still call the spectator API, including its world controls. Use Vercel access controls or an application authorization layer to restrict callers, and rate limits to protect against abuse. To require Cloudflare Access at the origin, restrict direct access to the Coolify host and its API port as well. [Vercel Functions limits](https://vercel.com/docs/functions/limitations)
 
 ## Docker deployment
 
@@ -138,7 +160,7 @@ Set deployment variables in the shell or `.env` before running Compose.
 
 The Compose backend sets `OLLAMA_BASE_URL=http://ollama:11434`, `OLLAMA_AUTO_START=false`, and `AI_WORLD_DATABASE=/var/lib/origin/world.sqlite3` inside its container.
 
-To connect the local spectator to the containerized backend, set `VITE_API_BASE_URL=http://localhost:9000` before starting Vite.
+To connect the local spectator to the containerized backend, set `DEV_API_PROXY_TARGET=http://127.0.0.1:9000` in the shell that starts Vite. The browser still uses relative `/api` URLs.
 
 ### GPU passthrough
 
