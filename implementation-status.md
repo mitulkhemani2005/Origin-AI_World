@@ -2,7 +2,7 @@
 
 ## Current behavior
 
-The canonical design is [idea.md](idea.md). One shared Ollama model is selected through `OLLAMA_MODEL` (default `qwen2.5:0.5b`). The interface is dark, and biology advances from elapsed real time (one simulated month in one real minute at fixed 1×). Existing SQLite worlds migrate without being reset. New worlds place the founders on adjacent land in a viable natural habitat; different seeds produce different terrain.
+The canonical design is [idea.md](idea.md). One shared Ollama model is selected through `OLLAMA_MODEL` (default `qwen3:0.6b`). The interface is dark, and biology advances from elapsed real time (one simulated month in one real minute at fixed 1×). Existing SQLite worlds migrate without being reset. New worlds place the founders on adjacent land in a viable natural habitat; different seeds produce different terrain.
 
 The live Ollama scenarios recorded below were run with the earlier Qwen model. They document prior behavior and are not validation results for other model choices.
 
@@ -20,7 +20,7 @@ The live Ollama scenarios recorded below were run with the earlier Qwen model. T
 | Death and hazards | Disease, injuries, starvation/dehydration consequences, age risks, bodies, mourning, burial, grave markers, natural hazards and bounded spectator events with separate sources and geographic animations. Exact fatal damage is recorded immediately and shown in the persistent timeline and life record. Predator attacks, armed/caregiver defence, and shelter/fire protection are implemented; at most two predators remain within the animal budget. Events never pause the world. |
 | Time and persistence | A separate elapsed-time loop advances biology during slow model calls at a fixed 1× rate. Action rounds run on their own cadence. Pause invalidates late proposals. SQLite stores pending work, run/pause choice and random state. One month takes one real minute. Running worlds resume on restart and continue through extinction and recoverable errors. |
 | Timeline | The spectator can filter retained work and world events by All, Work, Newborns, and Deaths. Entries identify agents, show simulated month, and open the relevant life record when selected. |
-| Compute | Configured Ollama model; full GPU requests, resident warmup, RAM/CPU retry on GPU allocation failure, and actual device/VRAM status. |
+| Compute | Ollama selects GPU or CPU on its host and keeps the configured model resident. Origin retries reported GPU memory failures once on CPU and reports device and VRAM residency. The default Qwen3 model makes decisions with thinking disabled. |
 | Inspection | Action reason/result, current project, source (`llm`, `continuation`, `fallback`), original intention source, event provenance, biological stats, family and knowledge. |
 
 The engine makes feasible opportunities available and resolves consequences. It does not guarantee births, technological progress, cooperation, survival, religion or any particular historical path. A small model can still make poor choices. Failed inference is explicitly recorded as fallback behavior.

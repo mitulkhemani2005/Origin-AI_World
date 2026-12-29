@@ -86,7 +86,7 @@ async function loadWorldApp(forceFallback = false) {
     knowledge: [], parent_ids: [], children_ids: [], last_action: { action: "gather", reason: "Collect wood for shelter" } });
   const world = {
     id: "runtime-world", width: 36, height: 18, tick: 0, month_progress_seconds: 0, month_length_seconds: 60,
-    global_model: "qwen2.5:0.5b", running: true, weather: "clear", season: "spring", groups: [], beliefs: [],
+    global_model: "qwen3:0.6b", running: true, weather: "clear", season: "spring", groups: [], beliefs: [],
     agents: [agent("Aru", 17, "male"), agent("Nima", 18, "female")],
     terrain: Array.from({ length: 648 }, (_, index) => ({ x: index % 36, y: Math.floor(index / 36), kind: "forest", elevation: 0.2 })),
     animals: [{ id: "goat", species: "goat", animal_type: "wild", x: 19, y: 8, alive: true, health: 100, hunger: 15, thirst: 15 }],
@@ -100,7 +100,9 @@ async function loadWorldApp(forceFallback = false) {
     performance: { now: () => clock }, ResizeObserver: class { observe() {} },
     requestAnimationFrame() {}, setInterval() {}, setTimeout() {}, clearTimeout() {}, AbortSignal,
     fetch: async (url) => ({ ok: true, json: async () => url === "/api/world" ? world :
-      url === "/api/models" ? { models: ["qwen2.5:0.5b"] } : { ollama_available: true, default_model: "qwen2.5:0.5b" } }),
+      url === "/api/models" ? { models: ["qwen3:0.6b"] } : {
+        ollama_available: true, default_model: "qwen3:0.6b", model_ready: true, compute: { device: "gpu" },
+      } }),
   });
   const source = (await readFile(new URL("../src/app.js", import.meta.url), "utf8"))
     .replace(/^import .*;\r?$/gm, "").replaceAll("import.meta.env", "({})");
@@ -111,6 +113,8 @@ async function loadWorldApp(forceFallback = false) {
 
 test("a populated world renders continuing frames, moves people/animals, and updates death and burial", async () => {
   const { app, world, setClock, elements } = await loadWorldApp();
+  assert.equal(elements.get("#model-select").value, "qwen3:0.6b");
+  assert.equal(elements.get("#compute-status").textContent, "QWEN3:0.6B · GPU");
   assert.equal(app.peopleMeshes.size, 2);
   assert.doesNotThrow(() => { app.renderFrame(100); app.renderFrame(200); });
   assert.equal(app.renderer.drawnFrames, 2);

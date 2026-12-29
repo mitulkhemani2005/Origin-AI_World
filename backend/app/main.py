@@ -10,18 +10,20 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
 from app.agent_brain.ollama_client import OllamaClient
+from app.settings import settings
 from app.simulation.engine import engine
 
 
 async def _ensure_local_ollama() -> None:
     """Start the local Ollama service when installed but not already listening."""
-    ollama = OllamaClient()
-    if await ollama.is_available():
+    if not settings.ollama_auto_start:
         return
-
+    ollama = OllamaClient()
     # Never try to start a local process for a separately hosted Ollama endpoint.
     hostname = (urlparse(ollama.base_url).hostname or "").lower()
     if hostname not in {"localhost", "127.0.0.1", "::1"}:
+        return
+    if await ollama.is_available():
         return
     executable = shutil.which("ollama")
     if not executable:
@@ -44,7 +46,7 @@ async def _ensure_local_ollama() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Preserve the user's run choice and warm the shared Qwen model on GPU."""
+    """Preserve the user's run choice and warm the model on the configured Ollama service."""
     await _ensure_local_ollama()
     warmup = asyncio.create_task(engine._ollama.warm_model())
     if engine.state.running:

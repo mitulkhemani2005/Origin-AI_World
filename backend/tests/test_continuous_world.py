@@ -152,24 +152,53 @@ class ContinuousWorldTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.engine._clock_task.done())
 
 
-    async def test_gpu_first_warmup_and_ram_fallback(self):
+    async def test_ollama_warmup_retries_gpu_memory_failure_on_remote_host(self):
         original_client, captured = httpx.AsyncClient, []
+
         def respond(request):
+            self.assertEqual(str(request.url), "https://ollama.example/api/generate")
             body = json.loads(request.content)
             captured.append(body)
-            if body["options"]["num_gpu"]:
-                return httpx.Response(500, text="CUDA allocation out of memory")
+            if len(captured) == 1:
+                return httpx.Response(500, json={"error": "error loading model: unable to allocate CUDA0 buffer"})
             return httpx.Response(200, json={"done": True})
+
         with patch("app.agent_brain.ollama_client.httpx.AsyncClient", side_effect=lambda **kwargs:
                    original_client(transport=httpx.MockTransport(respond), **kwargs)):
-            self.assertTrue(await OllamaClient().warm_model())
-        self.assertEqual([body["options"]["num_gpu"] for body in captured], [999, 0])
-        self.assertTrue(all(body["model"] == "qwen2.5:0.5b" and body["keep_alive"] == -1 for body in captured))
+            self.assertTrue(await OllamaClient("https://ollama.example/").warm_model())
+        self.assertEqual(len(captured), 2)
+        automatic, cpu = captured
+        self.assertNotIn("num_gpu", automatic["options"])
+        self.assertEqual(automatic["prompt"], "")
+        self.assertTrue(cpu["prompt"])
+        self.assertEqual(cpu, {**automatic, "prompt": cpu["prompt"], "keep_alive": 0,
+                               "options": {**automatic["options"], "num_gpu": 0, "num_predict": 1}})
+        self.assertEqual(automatic["model"], "qwen3:0.6b")
+        self.assertEqual(automatic["keep_alive"], -1)
+        self.assertIs(automatic["think"], False)
+
+    async def test_warmup_does_not_retry_unrelated_errors(self):
+        original_client = httpx.AsyncClient
+        for error in ("CUDA driver version is insufficient", "CUDA memory access out of bounds", "model requires more system memory",
+                      "model 'gpu-test' not found"):
+            with self.subTest(error=error):
+                requests = []
+
+                def respond(request):
+                    requests.append(request)
+                    return httpx.Response(500, json={"error": error})
+
+                with patch("app.agent_brain.ollama_client.httpx.AsyncClient", side_effect=lambda **kwargs:
+                           original_client(transport=httpx.MockTransport(respond), **kwargs)):
+                    self.assertFalse(await OllamaClient().warm_model())
+                self.assertEqual(len(requests), 1)
 
     async def test_backend_starts_installed_local_ollama_when_service_is_down(self):
         from app import main
 
-        with patch.object(main.OllamaClient, "is_available", new=AsyncMock(side_effect=[False, True])), \
+        with patch.object(main.settings, "ollama_base_url", "http://localhost:11434"), \
+             patch.object(main.settings, "ollama_auto_start", True), \
+             patch.object(main.OllamaClient, "is_available", new=AsyncMock(side_effect=[False, True])), \
              patch.object(main.shutil, "which", return_value="ollama.exe"), \
              patch.object(main.subprocess, "Popen") as launch:
             await main._ensure_local_ollama()
@@ -177,11 +206,27 @@ class ContinuousWorldTests(unittest.IsolatedAsyncioTestCase):
         launch.assert_called_once()
         self.assertEqual(launch.call_args.args[0], ["ollama.exe", "serve"])
 
+    async def test_backend_uses_shared_ollama_without_launching_a_service(self):
+        from app import main
+
+        for endpoint, auto_start, available in (
+            ("http://localhost:11434", True, True),
+            ("http://localhost:11434", False, False),
+            ("https://ollama.example", True, False),
+        ):
+            with self.subTest(endpoint=endpoint, auto_start=auto_start, available=available), \
+                 patch.object(main.settings, "ollama_base_url", endpoint), \
+                 patch.object(main.settings, "ollama_auto_start", auto_start), \
+                 patch.object(main.OllamaClient, "is_available", new=AsyncMock(return_value=available)), \
+                 patch.object(main.shutil, "which", return_value="ollama.exe"), \
+                 patch.object(main.subprocess, "Popen") as launch:
+                await main._ensure_local_ollama()
+                launch.assert_not_called()
 
     async def test_runtime_reports_actual_gpu_residency(self):
         original_client = httpx.AsyncClient
         def respond(request):
-            return httpx.Response(200, json={"models": [{"name": "qwen2.5:0.5b", "size_vram": 481810185}]})
+            return httpx.Response(200, json={"models": [{"name": "qwen3:0.6b", "size_vram": 481810185}]})
         with patch("app.agent_brain.ollama_client.httpx.AsyncClient", side_effect=lambda **kwargs:
                    original_client(transport=httpx.MockTransport(respond), **kwargs)):
             info = await OllamaClient().runtime_info()

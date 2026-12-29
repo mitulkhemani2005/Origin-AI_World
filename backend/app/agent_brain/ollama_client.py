@@ -7,7 +7,7 @@ import json
 import httpx
 
 from app.domain import Agent, AgentAction, WorldState
-from app.settings import settings
+from app.settings import DEFAULT_OLLAMA_MODEL, settings
 from app.simulation.rules import ADULT_AGE_DAYS, BUILDING_RULES, SHELTER_KINDS, reproduction_block, ITEM_RECIPES, PREDATOR_SPECIES
 from app.simulation.planning import building_need, is_coast, item_needed, material_stock, site_problem, local_land
 
@@ -16,9 +16,31 @@ class OllamaError(RuntimeError):
     pass
 
 
+def _is_gpu_memory_error(response: httpx.Response) -> bool:
+    if not response.is_error:
+        return False
+    try:
+        payload = response.json()
+    except ValueError:
+        message = response.text.lower()
+    else:
+        message = str(payload.get("error", "")).lower() if isinstance(payload, dict) else ""
+    message = message.replace("_", " ")
+    accelerator = ("gpu", "vram", "cuda", "hip error", "hiperror", "hipmalloc", "rocm", "metal", "vulkan", "device memory")
+    allocation_failure = ("failed to allocate", "unable to allocate", "cannot allocate", "could not allocate",
+                          "allocation failed", "allocation failure", "memory allocation", "memoryallocation")
+    if not any(term in message for term in accelerator):
+        return False
+    if any(term in message for term in allocation_failure):
+        return True
+    memory_shortage = ("out of memory", "out of device memory", "out of gpu memory", "out of vram",
+                       "insufficient", "not enough", "exhausted")
+    return ("memory" in message or "vram" in message) and any(term in message for term in memory_shortage)
+
+
 class OllamaClient:
-    def __init__(self, base_url: str = settings.ollama_base_url) -> None:
-        self.base_url = base_url.rstrip("/")
+    def __init__(self, base_url: str | None = None) -> None:
+        self.base_url = (settings.ollama_base_url if base_url is None else base_url).rstrip("/")
 
     async def installed_models(self) -> list[str] | None:
         try:
@@ -51,23 +73,30 @@ class OllamaClient:
         except (httpx.HTTPError, ValueError, TypeError):
             return {"preference": "gpu", "device": "unavailable", "ram_fallback": True}
 
-    async def _gpu_first_request(self, client: httpx.AsyncClient, endpoint: str, body: dict) -> dict:
-        response = await client.post(f"{self.base_url}{endpoint}", json=body)
-        # CPU/RAM is an explicit fallback for GPU allocation errors, not the normal request path.
-        gpu_failure = response.status_code >= 400 and any(word in response.text.lower()
-            for word in ("cuda", "gpu", "vram", "out of memory", "allocation"))
-        if gpu_failure:
-            fallback = {**body, "options": {**body.get("options", {}), "num_gpu": 0}}
-            response = await client.post(f"{self.base_url}{endpoint}", json=fallback)
+    async def _request_with_cpu_fallback(self, client: httpx.AsyncClient, endpoint: str, body: dict) -> dict:
+        url = f"{self.base_url}{endpoint}"
+        if body["model"] == DEFAULT_OLLAMA_MODEL:
+            body = {**body, "think": False}
+        # Ollama chooses placement on its host when num_gpu is omitted.
+        response = await client.post(url, json=body)
+        if _is_gpu_memory_error(response):
+            # A resident CPU runner can be reused for later automatic requests.
+            options = {**body["options"], "num_gpu": 0}
+            fallback = {**body, "keep_alive": 0, "options": options}
+            # Ollama interprets an empty prompt with keep_alive=0 as an unload command.
+            if fallback.get("prompt") == "":
+                fallback["prompt"] = "Ready?"
+                options["num_predict"] = 1
+            response = await client.post(url, json=fallback)
         response.raise_for_status()
         return response.json()
 
     async def warm_model(self) -> bool:
         try:
             async with httpx.AsyncClient(timeout=settings.ollama_timeout_seconds) as client:
-                await self._gpu_first_request(client, "/api/generate", {
-                    "model": settings.ollama_model, "prompt": "", "stream": False, "keep_alive": -1,
-                    "options": {"num_gpu": settings.ollama_gpu_layers, "num_ctx": 4096}})
+                await self._request_with_cpu_fallback(client, "/api/generate", {
+                    "model": settings.ollama_model, "prompt": "", "stream": False,
+                    "keep_alive": -1, "options": {"num_ctx": 4096}})
             return True
         except (httpx.HTTPError, ValueError):
             return False
@@ -134,7 +163,7 @@ class OllamaClient:
             "model": settings.ollama_model,
             "stream": False,
             "format": schema,
-            "options": {"temperature": 0.2, "num_predict": 160, "num_ctx": 4096, "num_gpu": settings.ollama_gpu_layers},
+            "options": {"temperature": 0.2, "num_predict": 160, "num_ctx": 4096},
             "keep_alive": -1,
             "messages": [
                 {
@@ -146,7 +175,7 @@ class OllamaClient:
         }
         try:
             async with httpx.AsyncClient(timeout=settings.ollama_timeout_seconds) as client:
-                payload = await self._gpu_first_request(client, "/api/chat", body)
+                payload = await self._request_with_cpu_fallback(client, "/api/chat", body)
             content = payload.get("message", {}).get("content", "")
             if not content:
                 raise OllamaError("Ollama returned an empty response")
