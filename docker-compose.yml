@@ -1,0 +1,72 @@
+services:
+  backend:
+    build:
+      context: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_AUTO_START: "false"
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:0.6b}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-60}
+      AI_WORLD_DATABASE: /var/lib/origin/world.sqlite3
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    ports:
+      - "${ORIGIN_BIND_ADDRESS:-0.0.0.0}:9000:9000"
+    volumes:
+      - world_data:/var/lib/origin
+
+  ollama:
+    image: ollama/ollama:0.40.0
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:0.6b}
+    volumes:
+      - ollama_models:/root/.ollama
+    # The project bridge keeps port 11434 unpublished and allows outbound model downloads.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        ollama serve &
+        server_pid=$$!
+        pull_pid=
+
+        cleanup() {
+          if [ -n "$$pull_pid" ]; then kill -TERM "$$pull_pid" 2>/dev/null || true; fi
+          kill -TERM "$$server_pid" 2>/dev/null || true
+          if [ -n "$$pull_pid" ]; then wait "$$pull_pid" 2>/dev/null || true; fi
+          wait "$$server_pid" 2>/dev/null || true
+        }
+        trap cleanup EXIT
+        trap 'exit 0' INT TERM
+
+        export OLLAMA_HOST=127.0.0.1:11434
+        until ollama list >/dev/null 2>&1; do
+          if ! kill -0 "$$server_pid" 2>/dev/null; then exit 1; fi
+          sleep 1
+        done
+
+        if ! ollama show "$$OLLAMA_MODEL" >/dev/null 2>&1; then
+          ollama pull "$$OLLAMA_MODEL" &
+          pull_pid=$$!
+          wait "$$pull_pid"
+          pull_pid=
+        fi
+        wait "$$server_pid"
+    healthcheck:
+      test: ["CMD-SHELL", "OLLAMA_HOST=127.0.0.1:11434 ollama show \"$$OLLAMA_MODEL\" >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10m
+      retries: 5
+
+volumes:
+  world_data:
+  ollama_models:

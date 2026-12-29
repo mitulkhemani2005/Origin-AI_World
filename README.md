@@ -113,6 +113,53 @@ npm run preview --prefix frontend
 
 Vite writes static production assets to `frontend/dist/`. Host those assets separately from FastAPI and set `VITE_API_BASE_URL` to the FastAPI base URL when building (for example, `https://api.example.com`). Set `FRONTEND_ORIGINS` to the frontend origin or comma-separated list of origins in the backend deployment. The Vite development server and preview server proxy `/api` locally and do not need that change.
 
+## Docker deployment
+
+From the repository root, use Docker with Compose and Linux containers on AMD64 or ARM64.
+
+```bash
+docker compose up -d --build
+docker compose ps
+curl -fsS --retry 10 --retry-connrefused http://localhost:9000/api/health
+```
+
+Run `docker compose build backend` to build just the backend image. On the first start, Ollama downloads `qwen3:0.6b` if the model is missing. The backend waits for the model to become available. Check progress with `docker compose logs -f ollama`. The health response should show `ollama_available: true` and `model_ready: true`. `compute.device` reports where the model is loaded after warmup.
+
+FastAPI uses one Uvicorn worker on port `9000`. Ollama is reachable at `http://ollama:11434` on the Compose network and has no published port. The `world_data` volume stores SQLite and its sidecar files under `/var/lib/origin`, and `ollama_models` stores downloaded models. `docker compose down` stops the stack and keeps both volumes.
+
+Set deployment variables in the shell or `.env` before running Compose.
+
+| Variable | Purpose |
+| --- | --- |
+| `FRONTEND_ORIGINS` | Comma-separated origins of the separately hosted frontend. Defaults to the local Vite origins. |
+| `ORIGIN_BIND_ADDRESS` | Host address for port `9000`. Defaults to `0.0.0.0`. Use `127.0.0.1` when only a local reverse proxy should reach the host port. |
+| `OLLAMA_MODEL` | Model that Ollama provisions and the backend uses. Defaults to `qwen3:0.6b`. |
+| `OLLAMA_TIMEOUT_SECONDS` | Backend request timeout in seconds, including cold model loads. Defaults to `60` in Compose. |
+
+The Compose backend sets `OLLAMA_BASE_URL=http://ollama:11434`, `OLLAMA_AUTO_START=false`, and `AI_WORLD_DATABASE=/var/lib/origin/world.sqlite3` inside its container.
+
+To connect the local spectator to the containerized backend, set `VITE_API_BASE_URL=http://localhost:9000` before starting Vite.
+
+### GPU passthrough
+
+Use the base Compose command on CPU-only hosts. On a host with a compatible NVIDIA GPU and [Docker GPU passthrough](https://docs.docker.com/compose/how-tos/gpu-support/), add the NVIDIA override.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+On Linux hosts with an [Ollama-compatible Vulkan GPU](https://docs.ollama.com/docker#vulkan-support) exposed through `/dev/dri`, use the Vulkan override.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.vulkan.yml up -d --build
+```
+
+Ollama chooses from the devices visible in its container. Use the base command if Docker cannot pass through the devices required by an override. The same named volumes are used with or without GPU passthrough.
+
+### Coolify
+
+Use the [Docker Compose build pack](https://coolify.io/docs/applications/builds/docker-compose) with base directory `/` and Compose location `/docker-compose.yml`. Assign the domain to `backend` with internal port `9000`, for example `https://api.example.com:9000`. Set `ORIGIN_BIND_ADDRESS=127.0.0.1` and set `FRONTEND_ORIGINS` to the frontend origin. Leave Ollama without a domain and keep one backend replica for the SQLite world. Verify the deployment at `https://api.example.com/api/health`.
+
 ## API overview
 
 - `GET /api/health` — API, Ollama, configured model readiness, and actual compute residency.
