@@ -1,0 +1,22 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment:
+      # Point this URL at a separately hosted Ollama service to enable inference.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://127.0.0.1:11434}
+      OLLAMA_AUTO_START: "false"
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-60}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-}
+    expose:
+      - "9000"
+    volumes:
+      - world_data:/var/lib/origin
+
+volumes:
+  world_data:
