@@ -17,6 +17,13 @@ services:
       - "9000"
     volumes:
       - world_data:/var/lib/origin
+    networks:
+      - default
+      - shared-ai
 
 volumes:
   world_data:
+
+networks:
+  shared-ai:
+    external: true
